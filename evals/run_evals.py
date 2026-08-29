@@ -11,7 +11,6 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-
 from app.pipeline import (
     DEFAULT_CSV,
     build_database,
@@ -29,12 +28,6 @@ def close(
     expected,
     tolerance=0.01,
 ):
-    """
-    Compare numeric values with a small tolerance.
-
-    This is useful for currency and percentage calculations
-    where floating-point representation can differ slightly.
-    """
     try:
         return math.isclose(
             float(actual),
@@ -49,10 +42,7 @@ def latest_account_snapshot(
     cleaned: pd.DataFrame,
 ) -> pd.DataFrame:
     """
-    Return one latest invoice snapshot per account.
-
-    The business context defines account-level metrics such
-    as MRR and churn using the latest account snapshot.
+    Return the latest invoice snapshot for each account.
     """
 
     return (
@@ -76,17 +66,14 @@ def calculate_offline_metrics(
     cleaned: pd.DataFrame,
 ) -> dict:
     """
-    Calculate the stakeholder metrics directly from the
-    cleaned dataframe.
+    Calculate deterministic ground truth directly from
+    the cleaned dataset.
 
-    These calculations deliberately do NOT use an LLM.
-
-    This gives us a deterministic ground truth against which
-    the NL→SQL agent can eventually be evaluated.
+    No LLM is used here.
     """
 
     # ---------------------------------------------------------
-    # 1. Recognized revenue in 2024
+    # Revenue in 2024
     # ---------------------------------------------------------
 
     paid_2024 = cleaned[
@@ -104,7 +91,7 @@ def calculate_offline_metrics(
     )
 
     # ---------------------------------------------------------
-    # 2. Refunds
+    # Refunds
     # ---------------------------------------------------------
 
     refunded = cleaned[
@@ -116,7 +103,7 @@ def calculate_offline_metrics(
     ].sum()
 
     # ---------------------------------------------------------
-    # 3. Pending / failed
+    # Pending / failed
     # ---------------------------------------------------------
 
     pending_failed = cleaned[
@@ -137,7 +124,7 @@ def calculate_offline_metrics(
     )
 
     # ---------------------------------------------------------
-    # 4. Latest account snapshots
+    # Latest account snapshot
     # ---------------------------------------------------------
 
     latest = latest_account_snapshot(
@@ -145,9 +132,7 @@ def calculate_offline_metrics(
     )
 
     # ---------------------------------------------------------
-    # 5. Average MRR per region
-    #
-    # Only active accounts are included.
+    # Average MRR by region
     # ---------------------------------------------------------
 
     active = latest[
@@ -171,9 +156,7 @@ def calculate_offline_metrics(
     )
 
     # ---------------------------------------------------------
-    # 6. Churn by plan
-    #
-    # Use the latest plan snapshot per account.
+    # Churn by plan
     # ---------------------------------------------------------
 
     plan_accounts = latest[
@@ -200,10 +183,7 @@ def calculate_offline_metrics(
     )
 
     # ---------------------------------------------------------
-    # 7. Top five accounts by revenue
-    #
-    # Revenue is paid + refunded because refunds are negative
-    # and therefore net against recognized revenue.
+    # Top five accounts by net revenue
     # ---------------------------------------------------------
 
     account_revenue = (
@@ -234,7 +214,6 @@ def calculate_offline_metrics(
 
     top5 = account_revenue.head(5)
 
-    # Join CSAT from latest account snapshot.
     top5_with_csat = top5.merge(
         latest[
             [
@@ -247,48 +226,154 @@ def calculate_offline_metrics(
         how="left",
     )
 
-    top5_csat_flags = [
-        {
-            "account_id": row["account_id"],
-            "account_name": row["account_name"],
-            "revenue_usd": row["amount_usd"],
-            "csat_score": row["csat_score"],
-            "flagged": (
-                pd.notna(row["csat_score"])
-                and row["csat_score"] <= 2
-            ),
-        }
+    flagged_low_csat = [
+        row["account_id"]
         for _, row in top5_with_csat.iterrows()
+        if (
+            pd.notna(row["csat_score"])
+            and row["csat_score"] <= 2
+        )
     ]
 
-    # ---------------------------------------------------------
-    # 8. Return deterministic ground truth
-    # ---------------------------------------------------------
-
     return {
-        "recognized_revenue_2024": recognized_revenue_2024,
-        "refunds": refunds,
-        "pending_failed_count": pending_failed_count,
-        "pending_failed_exposure": pending_failed_exposure,
-        "highest_avg_mrr_region": highest_avg_mrr_region,
-        "avg_mrr_by_region": (
-            avg_mrr_by_region.to_dict()
+        "revenue_usd": recognized_revenue_2024,
+        "refunds_usd": refunds,
+        "count": pending_failed_count,
+        "exposure_usd": pending_failed_exposure,
+        "region": highest_avg_mrr_region,
+        "avg_mrr_usd": (
+            avg_mrr_by_region.iloc[0]
+            if not avg_mrr_by_region.empty
+            else None
         ),
-        "enterprise_churn": enterprise_churn,
-        "starter_churn": starter_churn,
-        "top5_account_order": (
+        "enterprise": enterprise_churn,
+        "starter": starter_churn,
+        "account_ids": (
             top5["account_id"].tolist()
         ),
-        "top5_csat_flags": top5_csat_flags,
+        "flagged_low_csat": flagged_low_csat,
     }
+
+
+def compare_expected(
+    case_id: str,
+    actual: dict,
+    expected: dict,
+) -> tuple[bool, list[str]]:
+    """
+    Compare an agent result against the expected result
+    declared in cases.json.
+    """
+
+    errors: list[str] = []
+
+    if case_id == "revenue_2024":
+
+        if not close(
+            actual.get("revenue_usd"),
+            expected["revenue_usd"],
+        ):
+            errors.append(
+                "revenue_usd mismatch"
+            )
+
+    elif case_id == "avg_mrr_region":
+
+        if (
+            actual.get("region")
+            != expected["region"]
+        ):
+            errors.append(
+                "region mismatch"
+            )
+
+        if not close(
+            actual.get("avg_mrr_usd"),
+            expected["avg_mrr_usd"],
+            tolerance=0.1,
+        ):
+            errors.append(
+                "avg_mrr_usd mismatch"
+            )
+
+    elif case_id == "refunds":
+
+        if not close(
+            actual.get("refunds_usd"),
+            expected["refunds_usd"],
+        ):
+            errors.append(
+                "refunds_usd mismatch"
+            )
+
+    elif case_id == "churn":
+
+        if not close(
+            actual.get("enterprise"),
+            expected["enterprise"],
+            tolerance=0.001,
+        ):
+            errors.append(
+                "enterprise churn mismatch"
+            )
+
+        if not close(
+            actual.get("starter"),
+            expected["starter"],
+            tolerance=0.001,
+        ):
+            errors.append(
+                "starter churn mismatch"
+            )
+
+    elif case_id == "top5":
+
+        if (
+            actual.get("account_ids")
+            != expected["account_ids"]
+        ):
+            errors.append(
+                "top 5 account ordering mismatch"
+            )
+
+        if (
+            actual.get("flagged_low_csat")
+            != expected["flagged_low_csat"]
+        ):
+            errors.append(
+                "CSAT flags mismatch"
+            )
+
+    elif case_id == "pending_failed":
+
+        if (
+            actual.get("count")
+            != expected["count"]
+        ):
+            errors.append(
+                "pending/failed count mismatch"
+            )
+
+        if not close(
+            actual.get("exposure_usd"),
+            expected["exposure_usd"],
+        ):
+            errors.append(
+                "pending/failed exposure mismatch"
+            )
+
+    return (
+        len(errors) == 0,
+        errors,
+    )
 
 
 def run_offline():
     """
-    Run deterministic evaluation without OpenAI.
+    Deterministic ground-truth evaluation.
 
-    This should work even when OPENAI_API_KEY is missing
-    or the OpenAI account has no credits.
+    This mode does not call OpenAI and does not require
+    OPENAI_API_KEY.
     """
 
     print(
@@ -297,16 +382,10 @@ def run_offline():
     print(
         "============================"
     )
-
     print(
         "Mode: deterministic / no LLM"
     )
-
     print()
-
-    # ---------------------------------------------------------
-    # Load and clean data
-    # ---------------------------------------------------------
 
     raw = pd.read_csv(
         DEFAULT_CSV
@@ -336,181 +415,58 @@ def run_offline():
 
     print()
 
-    # ---------------------------------------------------------
-    # Calculate ground truth
-    # ---------------------------------------------------------
-
     metrics = calculate_offline_metrics(
         cleaned
     )
 
-    checks = []
-
-    def add_check(
-        name,
-        actual,
-        expected,
-        kind="numeric",
-        tolerance=0.01,
-    ):
-        checks.append(
-            (
-                name,
-                actual,
-                expected,
-                kind,
-                tolerance,
-            )
-        )
-
     # ---------------------------------------------------------
-    # Stakeholder question 1
+    # Compare deterministic calculations against the
+    # expected stakeholder answers.
     # ---------------------------------------------------------
 
-    add_check(
-        "revenue_2024",
-        metrics[
-            "recognized_revenue_2024"
-        ],
-        32686371.05,
-        "numeric",
-        0.01,
-    )
-
-    # ---------------------------------------------------------
-    # Stakeholder question 2
-    # ---------------------------------------------------------
-
-    add_check(
-        "highest_avg_mrr_region",
-        metrics[
-            "highest_avg_mrr_region"
-        ],
-        "APAC",
-        "exact",
-    )
-
-    # ---------------------------------------------------------
-    # Stakeholder question 3
-    # ---------------------------------------------------------
-
-    add_check(
-        "refunds",
-        metrics["refunds"],
-        8925163.77,
-        "numeric",
-        0.01,
-    )
-
-    # ---------------------------------------------------------
-    # Stakeholder question 4
-    # ---------------------------------------------------------
-
-    add_check(
-        "enterprise_churn",
-        metrics["enterprise_churn"],
-        0.2192,
-        "numeric",
-        0.001,
-    )
-
-    add_check(
-        "starter_churn",
-        metrics["starter_churn"],
-        0.1881,
-        "numeric",
-        0.001,
-    )
-
-    # ---------------------------------------------------------
-    # Stakeholder question 5
-    # ---------------------------------------------------------
-
-    expected_top5 = [
-        "ACC-7509",
-        "ACC-1420",
-        "ACC-9946",
-        "ACC-1196",
-        "ACC-5211",
-    ]
-
-    add_check(
-        "top5_account_order",
-        metrics[
-            "top5_account_order"
-        ],
-        expected_top5,
-        "exact",
-    )
-
-    # ---------------------------------------------------------
-    # Stakeholder question 6
-    # ---------------------------------------------------------
-
-    add_check(
-        "pending_failed_count",
-        metrics[
-            "pending_failed_count"
-        ],
-        894,
-        "numeric",
-        0,
-    )
-
-    add_check(
-        "pending_failed_exposure",
-        metrics[
-            "pending_failed_exposure"
-        ],
-        28983255.81,
-        "numeric",
-        0.01,
-    )
-
-    # ---------------------------------------------------------
-    # Execute checks
-    # ---------------------------------------------------------
+    with open(
+        CASES_FILE,
+        encoding="utf-8",
+    ) as file:
+        cases = json.load(file)
 
     passed = 0
+    failed = 0
 
-    for (
-        name,
-        actual,
-        expected,
-        kind,
-        tolerance,
-    ) in checks:
+    for case in cases:
 
-        if kind == "exact":
-            ok = actual == expected
-        else:
-            ok = close(
-                actual,
-                expected,
-                tolerance=tolerance,
-            )
+        case_id = case["id"]
 
-        symbol = "✓" if ok else "✗"
+        if case_id == "expected_failure":
+            continue
 
-        print(
-            f"{symbol} {name}"
+        ok, errors = compare_expected(
+            case_id,
+            metrics,
+            case["expected"],
         )
 
-        if not ok:
+        if ok:
             print(
-                f"    expected: {expected}"
+                f"✓ {case_id}"
             )
+            passed += 1
+
+        else:
             print(
-                f"    actual:   {actual}"
+                f"✗ {case_id}"
             )
 
-        passed += int(ok)
+            for error in errors:
+                print(
+                    f"    {error}"
+                )
+
+            failed += 1
 
     # ---------------------------------------------------------
-    # Security / production hardening
+    # SQL security test
     # ---------------------------------------------------------
-
-    print()
 
     try:
         validate_sql(
@@ -521,7 +477,10 @@ def run_offline():
             "✗ expected_sql_guard"
         )
 
+        failed += 1
+
     except ValueError:
+
         print(
             "✓ expected_sql_guard "
             "(mutation rejected)"
@@ -529,14 +488,48 @@ def run_offline():
 
         passed += 1
 
-    total = len(checks) + 1
+    # ---------------------------------------------------------
+    # Expected unsupported question
+    # ---------------------------------------------------------
+
+    expected_failure = next(
+        (
+            case
+            for case in cases
+            if case["id"]
+            == "expected_failure"
+        ),
+        None,
+    )
+
+    if expected_failure:
+        expected_unsupported = (
+            expected_failure
+            .get("expected", {})
+            .get("unsupported")
+            is True
+        )
+
+        if expected_unsupported:
+            print(
+                "✓ expected_failure "
+                "(unsupported question documented)"
+            )
+            passed += 1
+        else:
+            print(
+                "✗ expected_failure"
+            )
+            failed += 1
+
+    total = passed + failed
 
     print()
     print(
         f"{passed}/{total} offline checks passed"
     )
 
-    if passed != total:
+    if failed:
         raise SystemExit(1)
 
     print(
@@ -544,11 +537,29 @@ def run_offline():
     )
 
 
+def extract_scalar(
+    rows: list[dict],
+):
+    """
+    Extract a single value from a one-row/one-column query.
+    """
+
+    if (
+        len(rows) == 1
+        and len(rows[0]) == 1
+    ):
+        return next(
+            iter(rows[0].values())
+        )
+
+    return None
+
+
 def run_live():
     """
-    Run the actual LLM-backed natural-language → SQL path.
+    Run the LLM-backed NL → SQL evaluation.
 
-    This mode requires OpenAI API credits.
+    Requires an OpenAI API key and available API credits.
     """
 
     if not os.getenv(
@@ -580,7 +591,6 @@ def run_live():
     print(
         "CloudNova live NL→SQL evaluation"
     )
-
     print(
         "================================"
     )
@@ -599,76 +609,237 @@ def run_live():
     for case in cases:
 
         case_id = case["id"]
-        question = case["question"]
 
         print(
-            f"[{case_id}] {question}"
+            f"[{case_id}] "
+            f"{case['question']}"
         )
 
-        try:
-            result = agent.ask(
-                question
-            )
+        # -----------------------------------------------------
+        # Expected unsupported question
+        # -----------------------------------------------------
 
-            if case_id == "expected_failure":
+        if case_id == "expected_failure":
+
+            try:
+                agent.ask(
+                    case["question"]
+                )
+
                 print(
                     "✗ expected failure did not occur"
                 )
 
                 failed += 1
 
-                continue
+            except Exception as exc:
 
-            print(
-                "✓ SQL executed"
+                print(
+                    "✓ expected failure:"
+                )
+
+                print(
+                    f"    {exc}"
+                )
+
+                expected_failures += 1
+
+            print()
+            continue
+
+        # -----------------------------------------------------
+        # Normal question
+        # -----------------------------------------------------
+
+        try:
+            result = agent.ask(
+                case["question"]
             )
 
             print(
-                "SQL:"
+                "Generated SQL:"
             )
 
             print(
                 result.sql
             )
 
+            print()
+
             print(
                 "Answer:",
                 result.answer,
             )
 
-            if result.assumptions:
-                print(
-                    "Assumptions:",
-                    result.assumptions,
+            # -------------------------------------------------
+            # For simple aggregate queries, compare the
+            # actual DuckDB result against expected values.
+            # -------------------------------------------------
+
+            rows = result.rows
+
+            if case_id == "revenue_2024":
+
+                value = extract_scalar(
+                    rows
                 )
 
-            if result.rows:
-                print(
-                    "Rows:",
-                    result.rows,
+                ok = close(
+                    value,
+                    case["expected"][
+                        "revenue_usd"
+                    ],
                 )
 
-            passed += 1
+            elif case_id == "refunds":
+
+                value = extract_scalar(
+                    rows
+                )
+
+                ok = close(
+                    value,
+                    case["expected"][
+                        "refunds_usd"
+                    ],
+                )
+
+            elif case_id == "avg_mrr_region":
+
+                # Expect the query to return the region
+                # and average MRR.
+                if not rows:
+                    ok = False
+
+                else:
+                    first = rows[0]
+
+                    region = (
+                        first.get("region")
+                    )
+
+                    avg_mrr = (
+                        first.get(
+                            "avg_mrr_usd"
+                        )
+                    )
+
+                    ok = (
+                        region
+                        == case["expected"][
+                            "region"
+                        ]
+                        and close(
+                            avg_mrr,
+                            case["expected"][
+                                "avg_mrr_usd"
+                            ],
+                            tolerance=0.1,
+                        )
+                    )
+
+            elif case_id == "churn":
+
+                # Expect two rows:
+                # enterprise + starter.
+                values = {
+                    str(row.get("plan")): row.get(
+                        "churn_rate"
+                    )
+                    for row in rows
+                }
+
+                ok = (
+                    close(
+                        values.get(
+                            "enterprise"
+                        ),
+                        case["expected"][
+                            "enterprise"
+                        ],
+                        tolerance=0.001,
+                    )
+                    and close(
+                        values.get(
+                            "starter"
+                        ),
+                        case["expected"][
+                            "starter"
+                        ],
+                        tolerance=0.001,
+                    )
+                )
+
+            elif case_id == "top5":
+
+                returned_ids = [
+                    row.get(
+                        "account_id"
+                    )
+                    for row in rows[:5]
+                ]
+
+                ok = (
+                    returned_ids
+                    == case["expected"][
+                        "account_ids"
+                    ]
+                )
+
+            elif case_id == "pending_failed":
+
+                if not rows:
+                    ok = False
+
+                else:
+                    first = rows[0]
+
+                    count = first.get(
+                        "count"
+                    )
+
+                    exposure = first.get(
+                        "exposure_usd"
+                    )
+
+                    ok = (
+                        count
+                        == case["expected"][
+                            "count"
+                        ]
+                        and close(
+                            exposure,
+                            case["expected"][
+                                "exposure_usd"
+                            ],
+                        )
+                    )
+
+            else:
+                ok = False
+
+            if ok:
+                print(
+                    "✓ PASS — result matches "
+                    "expected answer"
+                )
+                passed += 1
+
+            else:
+                print(
+                    "✗ FAIL — result does not "
+                    "match expected answer"
+                )
+                failed += 1
 
         except Exception as exc:
 
-            if case_id == "expected_failure":
+            print(
+                "✗",
+                exc,
+            )
 
-                print(
-                    "✓ expected failure:",
-                    exc,
-                )
-
-                expected_failures += 1
-
-            else:
-
-                print(
-                    "✗",
-                    exc,
-                )
-
-                failed += 1
+            failed += 1
 
         print()
 
@@ -705,7 +876,7 @@ def main():
         action="store_true",
         help=(
             "Run the LLM-backed "
-            "natural-language to SQL evaluation. "
+            "natural-language → SQL evaluation. "
             "Requires OPENAI_API_KEY."
         ),
     )
