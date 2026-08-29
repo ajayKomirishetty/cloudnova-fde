@@ -43,7 +43,7 @@ This makes the resulting financial answers deterministic and auditable.
 ## Setup
 
 ```bash
-git clone <YOUR_REPOSITORY_URL>
+git clone https://github.com/ajayKomirishetty/cloudnova-fde.git
 cd cloudnova-fde
 
 python -m venv .venv
@@ -85,18 +85,17 @@ Exact duplicates removed: 82
 Conflicting invoice IDs: 16
 
 ✓ revenue_2024
-✓ highest_avg_mrr_region
+✓ avg_mrr_region
 ✓ refunds
-✓ enterprise_churn
-✓ starter_churn
-✓ top5_account_order
-✓ pending_failed_count
-✓ pending_failed_exposure
-
+✓ churn
+✓ top5
+✓ pending_failed
 ✓ expected_sql_guard (mutation rejected)
+✓ expected_failure (unsupported question documented)
 
-9/9 offline checks passed
+8/8 offline checks passed
 Offline evaluation passed.
+
 Run the application
 python -m app
 
