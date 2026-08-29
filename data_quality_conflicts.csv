@@ -1,0 +1,17 @@
+invoice_id,statuses_seen,resolution
+INV-100630,"paid,void",highest status precedence: refunded > paid > pending > failed > void
+INV-104009,"paid,void",highest status precedence: refunded > paid > pending > failed > void
+INV-101631,"paid,pending",highest status precedence: refunded > paid > pending > failed > void
+INV-102470,"paid,pending",highest status precedence: refunded > paid > pending > failed > void
+INV-102076,"paid,refunded",highest status precedence: refunded > paid > pending > failed > void
+INV-103437,"paid,pending",highest status precedence: refunded > paid > pending > failed > void
+INV-103320,"paid,pending",highest status precedence: refunded > paid > pending > failed > void
+INV-104647,"paid,void",highest status precedence: refunded > paid > pending > failed > void
+INV-101010,"paid,void",highest status precedence: refunded > paid > pending > failed > void
+INV-101109,"paid,pending",highest status precedence: refunded > paid > pending > failed > void
+INV-102658,"paid,pending",highest status precedence: refunded > paid > pending > failed > void
+INV-100829,"paid,void",highest status precedence: refunded > paid > pending > failed > void
+INV-103655,"paid,pending",highest status precedence: refunded > paid > pending > failed > void
+INV-102104,"failed,paid",highest status precedence: refunded > paid > pending > failed > void
+INV-101678,"failed,paid",highest status precedence: refunded > paid > pending > failed > void
+INV-102708,"paid,refunded",highest status precedence: refunded > paid > pending > failed > void

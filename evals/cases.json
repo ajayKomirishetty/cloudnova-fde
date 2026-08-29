@@ -1,0 +1,61 @@
+[
+    {
+      "id": "revenue_2024",
+      "question": "What was our total recognized revenue in USD for paid invoices in 2024?",
+      "expected": {
+        "revenue_usd": 32686371.05
+      }
+    },
+    {
+      "id": "avg_mrr_region",
+      "question": "Which region has the highest average MRR per account?",
+      "expected": {
+        "region": "APAC",
+        "avg_mrr_usd": 6147.3
+      }
+    },
+    {
+      "id": "refunds",
+      "question": "How much have we given back in refunds?",
+      "expected": {
+        "refunds_usd": 8925163.77
+      }
+    },
+    {
+      "id": "churn",
+      "question": "What's the churn rate among Enterprise accounts vs Starter?",
+      "expected": {
+        "enterprise": 0.2192,
+        "starter": 0.1881
+      }
+    },
+    {
+      "id": "top5",
+      "question": "List the top 5 accounts by revenue, and flag any with CSAT <= 2.",
+      "expected": {
+        "account_ids": [
+          "ACC-7509",
+          "ACC-1420",
+          "ACC-9946",
+          "ACC-1196",
+          "ACC-5211"
+        ],
+        "flagged_low_csat": []
+      }
+    },
+    {
+      "id": "pending_failed",
+      "question": "How many invoices are stuck in pending/failed and what's the exposed $?",
+      "expected": {
+        "count": 894,
+        "exposure_usd": 28983255.81
+      }
+    },
+    {
+      "id": "expected_failure",
+      "question": "Which customer will increase revenue next quarter based on product roadmap changes?",
+      "expected": {
+        "unsupported": true
+      }
+    }
+  ]
